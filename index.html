@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hypoglycemia Alert Card App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-8">
+
+    <div id="root"></div>
+
+    <script>
+        const bedOptions = [
+            ...Array.from({ length: 10 }, (_, i) => `พิเศษรวม ${i + 1}`),
+            ...Array.from({ length: 9 }, (_, i) => `VIP ${i + 1}`),
+        ];
+
+        const nurseOptions = [
+            "นางสาววันทนีย์ รักษา",
+            "นางสาววาสิฎฐี สมงาม",
+            "นางสาวสุดารัตน์ คีรี",
+            "นางสาวชมพูนุท ฮ้อเถาว์",
+            "นางสาวผไทมาศ ใสทอง",
+            "นายพัฒน์พงษ์ ประวัติ",
+            "นางสาวลักขณา คำลอยฟ้า",
+            "นางสาวเจนจิรา ศรีพิจิตร",
+            "นายอานนท์ โนนทนวงษ์",
+            "นางสาวเชษฐ์ธิดา สุรำไพนิธิพร",
+            "นางสาวสุนิตตา ไชยทิพย์",
+        ];
+
+        // A mock for the Firebase utility functions
+        const firebaseMock = {
+            initializeApp: (config) => console.log("Firebase Initialized"),
+            getFirestore: (app) => ({}),
+            getAuth: (app) => ({}),
+            signInWithCustomToken: (auth, token) => console.log("Signed in with custom token"),
+            signInAnonymously: (auth) => Promise.resolve(console.log("Signed in anonymously")),
+            onAuthStateChanged: (auth, callback) => callback({ uid: 'mock-user-id' }),
+            collection: (db, path) => ({}),
+            onSnapshot: (q, callback) => {
+                const mockData = [
+                    { id: '1', name: 'มานะ แซ่โคว้', hn: 'HN001', bed: 'พิเศษรวม 1', dtx: 65, alert: 'yellow', symptoms: ['หิว', 'เหงื่อออก'], corrections: ['ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)'], postDtx: 85, nurse: 'นางสาววันทนีย์ รักษา', notes: 'ผู้ป่วยมีประวัติเป็นเบาหวาน', severeHistory: false, timestamp: new Date('2025-07-15T10:00:00Z').toISOString() },
+                    { id: '2', name: 'สมศรี มีสุข', hn: 'HN002', bed: 'VIP 5', dtx: 50, alert: 'red', symptoms: ['ใจสั่น', 'เวียนศีรษะ'], corrections: ['ให้ Glucose 50% IV'], complications: { hasComplication: 'มี', details: 'ชัก' }, postDtx: 90, nurse: 'นายพัฒน์พงษ์ ประวัติ', severeHistory: true, timestamp: new Date('2025-07-20T14:30:00Z').toISOString() },
+                    { id: '3', name: 'ธนากร ภูวนาถ', hn: 'HN003', bed: 'พิเศษรวม 3', dtx: 75, alert: 'yellow', symptoms: ['หิว'], corrections: ['ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)'], postDtx: 95, nurse: 'นางสาววันทนีย์ รักษา', notes: 'ผู้ป่วยรายใหม่', severeHistory: false, timestamp: new Date('2025-08-01T08:00:00Z').toISOString() },
+                    { id: '4', name: 'สุรชัย พรประเสริฐ', hn: 'HN004', bed: 'VIP 1', dtx: 48, alert: 'red', symptoms: ['หมดสติ'], corrections: ['ให้ Glucose 50% IV'], complications: { hasComplication: 'มี', details: 'หมดสติ' }, postDtx: 110, nurse: 'นายพัฒน์พงษ์ ประวัติ', severeHistory: true, timestamp: new Date('2025-08-05T16:00:00Z').toISOString() },
+                    { id: '5', name: 'พรทิพย์ สุขสงบ', hn: 'HN005', bed: 'พิเศษรวม 5', dtx: 72, alert: 'yellow', symptoms: ['เหงื่อออก'], corrections: ['ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)'], postDtx: 88, nurse: 'นางสาวสุดารัตน์ คีรี', notes: 'ควบคุมน้ำตาลได้ดี', severeHistory: false, timestamp: new Date('2025-08-10T11:00:00Z').toISOString() },
+                ];
+                callback({
+                    docs: mockData.map(d => ({
+                        id: d.id,
+                        data: () => d
+                    }))
+                });
+                return () => {};
+            },
+            doc: (db, path, id) => ({}),
+            addDoc: (collectionRef, data) => ({ id: Math.random().toString(36).substr(2, 9) }),
+        };
+
+        const root = document.getElementById('root');
+        let state = {
+            isModalOpen: false,
+            patients: [],
+            severeHistory: new Set(),
+            newPatient: {
+                hn: '',
+                name: '',
+                bed: '',
+                dtx: '',
+                symptoms: [],
+                otherSymptom: '',
+                corrections: [],
+                complications: { hasComplication: 'ไม่มี', details: '' },
+                postDtx: '',
+                notes: '',
+                nurse: '',
+                severeHistory: false,
+            },
+            report: null,
+            currentDate: new Date(),
+        };
+
+        // Moved helper functions and event handlers to the global scope
+        const getAlertStatus = (dtx) => {
+            if (dtx < 54) return 'red';
+            if (dtx < 80) return 'yellow';
+            return 'green';
+        };
+
+        const generateMonthlyReport = (data, date) => {
+            const startOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+            const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59, 59, 999);
+            
+            const filteredPatients = data.filter(p => {
+                const pDate = new Date(p.timestamp);
+                return pDate >= startOfMonth && pDate <= endOfMonth;
+            });
+
+            const totalPatients = filteredPatients.length;
+            const dtx1 = filteredPatients.filter(p => p.dtx >= 54 && p.dtx < 80).length;
+            const dtx2 = filteredPatients.filter(p => p.dtx < 54).length;
+            const complicationCount = filteredPatients.filter(p => p.complications?.hasComplication === 'มี').length;
+            const severeRecurrence = filteredPatients.filter(p => p.severeHistory && p.dtx < 54).length;
+
+            state.report = {
+                totalPatients,
+                dtx1,
+                dtx2,
+                complicationCount,
+                severeRecurrence,
+            };
+        };
+
+        const handlePreviousMonth = () => {
+            const newDate = new Date(state.currentDate);
+            newDate.setMonth(newDate.getMonth() - 1);
+            state.currentDate = newDate;
+            generateMonthlyReport(state.patients, state.currentDate);
+            render();
+        };
+
+        const handleNextMonth = () => {
+            const newDate = new Date(state.currentDate);
+            newDate.setMonth(newDate.getMonth() + 1);
+            state.currentDate = newDate;
+            generateMonthlyReport(state.patients, state.currentDate);
+            render();
+        };
+
+        const handleOpenModal = () => {
+            state.isModalOpen = true;
+            state.newPatient = {
+                hn: '', name: '', bed: '', dtx: '', symptoms: [], otherSymptom: '', corrections: [],
+                complications: { hasComplication: 'ไม่มี', details: '' }, postDtx: '', notes: '', nurse: '', severeHistory: false
+            };
+            render();
+        };
+
+        const handleCloseModal = () => {
+            state.isModalOpen = false;
+            render();
+        };
+
+        const handleInputChange = (e) => {
+            const { name, value, type, checked } = e.target;
+            if (type === 'checkbox') {
+                if (checked) {
+                    state.newPatient[name] = [...state.newPatient[name], value];
+                } else {
+                    state.newPatient[name] = state.newPatient[name].filter((item) => item !== value);
+                }
+            } else if (name === 'complications') {
+                state.newPatient.complications.hasComplication = value;
+            } else if (name === 'complicationDetails') {
+                state.newPatient.complications.details = value;
+            } else {
+                state.newPatient[name] = value;
+            }
+            render();
+        };
+
+        const handleSavePatient = async (e) => {
+            e.preventDefault();
+            if (!state.newPatient.hn || !state.newPatient.name || !state.newPatient.dtx || !state.newPatient.bed) {
+                console.log("กรุณากรอกข้อมูล HN, ชื่อ, เตียง และ DTX");
+                return;
+            }
+
+            const patientData = {
+                ...state.newPatient,
+                dtx: Number(state.newPatient.dtx),
+                postDtx: state.newPatient.postDtx ? Number(state.newPatient.postDtx) : null,
+                alert: getAlertStatus(Number(state.newPatient.dtx)),
+                severeHistory: state.severeHistory.has(state.newPatient.hn) || Number(state.newPatient.dtx) < 54,
+                timestamp: new Date().toISOString(),
+                symptoms: state.newPatient.symptoms.includes('อื่นๆ') && state.newPatient.otherSymptom
+                    ? [...state.newPatient.symptoms.filter(s => s !== 'อื่นๆ'), state.newPatient.otherSymptom]
+                    : state.newPatient.symptoms,
+            };
+
+            try {
+                const db = firebaseMock.getFirestore({});
+                const patientsRef = firebaseMock.collection(db, `/artifacts/mock-app-id/public/data/patients`);
+                await firebaseMock.addDoc(patientsRef, patientData);
+                state.isModalOpen = false;
+                render();
+            } catch (e) {
+                console.error("Error adding document: ", e);
+            }
+        };
+        
+        const handleExport = () => {
+            const header = ['HN', 'ชื่อ-นามสกุล', 'เตียง', 'DTX (mg/dL)', 'สถานะ', 'ประวัติภาวะรุนแรง', 'อาการแสดง', 'การแก้ไขเบื้องต้น', 'DTX หลังแก้ไข', 'ภาวะแทรกซ้อน', 'รายละเอียดภาวะแทรกซ้อน', 'หมายเหตุ', 'พยาบาลผู้บันทึก', 'เวลาบันทึก'];
+            const csvContent = "data:text/csv;charset=utf-8,"
+            + header.map(h => `"${h}"`).join(',') + '\n'
+            + state.patients.map(p => {
+                return [
+                `"${p.hn}"`,
+                `"${p.name}"`,
+                `"${p.bed}"`,
+                `"${p.dtx}"`,
+                `"${p.alert === 'red' ? 'รุนแรง' : p.alert === 'yellow' ? 'เฝ้าระวัง' : 'ปกติ'}"`,
+                `"${p.severeHistory ? 'เคยมี' : 'ไม่มี'}"`,
+                `"${p.symptoms.join(', ')}"`,
+                `"${p.corrections.join(', ')}"`,
+                `"${p.postDtx || '-'}"`,
+                `"${p.complications?.hasComplication}"`,
+                `"${p.complications?.details || '-'}"`,
+                `"${p.notes || '-'}"`,
+                `"${p.nurse}"`,
+                `"${new Date(p.timestamp).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })}"`,
+                ].join(',');
+            }).join('\n');
+
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", "hypoglycemia_data.csv");
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        };
+
+
+        const render = () => {
+            const monthNames = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+            const formattedDate = `${monthNames[state.currentDate.getMonth()]} ${state.currentDate.getFullYear() + 543}`;
+            
+            const patientCards = state.patients.filter(p => {
+                const pDate = new Date(p.timestamp);
+                return pDate.getFullYear() === state.currentDate.getFullYear() && pDate.getMonth() === state.currentDate.getMonth();
+            }).map((patient) => `
+                <div key="${patient.id}" class="p-6 rounded-xl shadow-md transition duration-300 ${
+                    patient.alert === 'red' ? 'bg-red-100 border-l-4 border-red-500' :
+                    patient.alert === 'yellow' ? 'bg-yellow-100 border-l-4 border-yellow-500' : 'bg-green-100 border-l-4 border-green-500'
+                }">
+                    <div class="flex justify-between items-center mb-2">
+                        <h3 class="text-lg font-bold text-gray-800">${patient.name} (${patient.hn})</h3>
+                        <span class="text-xs font-semibold px-2 py-1 rounded-full ${
+                            patient.alert === 'red' ? 'bg-red-500 text-white' :
+                            patient.alert === 'yellow' ? 'bg-yellow-500 text-gray-800' : 'bg-green-500 text-white'
+                        }">
+                            ${patient.alert === 'red' ? 'รุนแรง' : patient.alert === 'yellow' ? 'เฝ้าระวัง' : 'ปกติ'}
+                        </span>
+                    </div>
+                    <p class="text-sm text-gray-600 mb-2">เตียง: ${patient.bed}</p>
+                    <p class="text-sm font-semibold text-gray-800 mb-4">DTX: ${patient.dtx} mg/dL</p>
+                    ${patient.severeHistory ? `
+                        <div class="bg-red-200 text-red-800 p-2 rounded-lg text-sm mb-4">
+                            <p class="font-semibold">⚠️ ผู้ป่วยรายนี้เคยมีภาวะรุนแรงมาก่อน</p>
+                        </div>
+                    ` : ''}
+                    <div class="border-t border-gray-300 pt-4">
+                        <p class="text-sm text-gray-600">อาการ: ${patient.symptoms.join(', ')}</p>
+                        <p class="text-sm text-gray-600">การแก้ไข: ${patient.corrections.join(', ')}</p>
+                        ${patient.complications?.hasComplication === 'มี' ? `<p class="text-sm text-red-600">ภาวะแทรกซ้อน: ${patient.complications.details}</p>` : ''}
+                        ${patient.postDtx ? `<p class="text-sm text-gray-600">DTX หลังแก้ไข: ${patient.postDtx} mg/dL</p>` : ''}
+                        <p class="text-sm text-gray-600">พยาบาล: ${patient.nurse}</p>
+                    </div>
+                </div>
+            `).join('');
+
+            const reportHtml = state.report ? `
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div class="bg-blue-100 p-4 rounded-xl text-center">
+                        <p class="text-3xl font-bold text-blue-800">${state.report.totalPatients}</p>
+                        <p class="text-sm text-blue-600">ผู้ป่วย Hypoglycemia</p>
+                    </div>
+                    <div class="bg-yellow-100 p-4 rounded-xl text-center">
+                        <p class="text-3xl font-bold text-yellow-800">${state.report.dtx1}</p>
+                        <p class="text-sm text-yellow-600">ภาวะ DTX ระดับ 1 (70-80 mg/dL)</p>
+                    </div>
+                    <div class="bg-red-100 p-4 rounded-xl text-center">
+                        <p class="text-3xl font-bold text-red-800">${state.report.dtx2}</p>
+                        <p class="text-sm text-red-600">ภาวะ DTX ระดับ 2 (&lt; 54 mg/dL)</p>
+                    </div>
+                    <div class="bg-gray-100 p-4 rounded-xl text-center">
+                        <p class="text-3xl font-bold text-gray-800">${state.report.complicationCount}</p>
+                        <p class="text-sm text-gray-600">ภาวะแทรกซ้อน</p>
+                    </div>
+                    <div class="bg-pink-100 p-4 rounded-xl text-center">
+                        <p class="text-3xl font-bold text-pink-800">${state.report.severeRecurrence}</p>
+                        <p class="text-sm text-pink-600">ภาวะรุนแรงซ้ำ</p>
+                    </div>
+                </div>
+            ` : '';
+            
+            root.innerHTML = `
+                <div class="min-h-screen bg-gray-100 p-8 font-inter">
+                    <!-- Header -->
+                    <header class="bg-white rounded-xl shadow-lg p-6 mb-8 flex flex-col md:flex-row justify-between items-center">
+                        <div class="text-center md:text-left mb-4 md:mb-0">
+                            <h1 class="text-xl md:text-2xl font-bold text-gray-800">หอผู้ป่วยพิเศษ กว. 6/1 โรงพยาบาลศรีนครินทร์</h1>
+                            <p class="text-sm text-gray-500">ระบบจัดการ Hypoglycemia Alert Card</p>
+                        </div>
+                        <div class="flex flex-col md:flex-row gap-4">
+                            <button
+                                id="exportBtn"
+                                class="bg-green-500 text-white font-semibold py-2 px-6 rounded-full shadow-md hover:bg-green-600 transition duration-300"
+                            >
+                                ดาวน์โหลดรายงาน (CSV)
+                            </button>
+                            <button
+                                id="addPatientBtn"
+                                class="bg-blue-500 text-white font-semibold py-2 px-6 rounded-full shadow-md hover:bg-blue-600 transition duration-300"
+                            >
+                                เพิ่ม Alert ใหม่
+                            </button>
+                        </div>
+                    </header>
+
+                    <!-- Monthly Report Summary -->
+                    <div class="bg-white rounded-xl shadow-lg p-6 mb-8">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">สรุปรายงานประจำเดือน</h2>
+                        
+                        <!-- Date Navigation -->
+                        <div class="flex items-center justify-center mb-4">
+                            <button 
+                                id="prevMonthBtn"
+                                class="p-2 rounded-full hover:bg-gray-200 transition-colors"
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                                </svg>
+                            </button>
+                            <span class="mx-4 font-semibold text-lg text-gray-800">${formattedDate}</span>
+                            <button 
+                                id="nextMonthBtn"
+                                class="p-2 rounded-full hover:bg-gray-200 transition-colors"
+                            >
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                                </svg>
+                            </button>
+                        </div>
+                        
+                        ${reportHtml}
+                    </div>
+
+                    <!-- Patient List -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        ${state.patients.length > 0 ? patientCards : `<p class="text-center text-gray-500 text-lg col-span-full">ยังไม่มีข้อมูลผู้ป่วยสำหรับเดือนนี้</p>`}
+                    </div>
+                </div>
+
+                <!-- Modal -->
+                ${state.isModalOpen ? `
+                    <div id="modal" class="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center p-4 z-50">
+                        <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl p-8">
+                            <h2 class="text-2xl font-bold mb-6 text-gray-800">เพิ่มข้อมูล Hypoglycemia Alert Card</h2>
+                            <form id="patientForm">
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                                    <div>
+                                        <label for="hn" class="block text-sm font-medium text-gray-700">HN</label>
+                                        <input type="text" id="hn" name="hn" value="${state.newPatient.hn}" oninput="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" required />
+                                    </div>
+                                    <div>
+                                        <label for="name" class="block text-sm font-medium text-gray-700">ชื่อ-นามสกุล</label>
+                                        <input type="text" id="name" name="name" value="${state.newPatient.name}" oninput="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" required />
+                                    </div>
+                                    <div>
+                                        <label for="bed" class="block text-sm font-medium text-gray-700">เตียง</label>
+                                        <select id="bed" name="bed" onchange="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" required>
+                                            <option value="">เลือกเตียง</option>
+                                            ${bedOptions.map(bed => `<option value="${bed}" ${state.newPatient.bed === bed ? 'selected' : ''}>${bed}</option>`).join('')}
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="dtx" class="block text-sm font-medium text-gray-700">ค่า DTX (mg/dL)</label>
+                                        <input type="number" id="dtx" name="dtx" value="${state.newPatient.dtx}" oninput="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" required />
+                                        ${state.newPatient.dtx < 80 && state.newPatient.dtx !== '' ? `<p class="mt-1 text-sm text-red-500">ค่า DTX ต่ำกว่า 80 mg/dL ควรทำการแก้ไข</p>` : ''}
+                                    </div>
+                                </div>
+                                <div class="mb-6">
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">อาการแสดง</label>
+                                    <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                                        ${['หิว', 'เหงื่อออก', 'ใจสั่น', 'เวียนศีรษะ', 'อื่นๆ'].map(symptom => `
+                                            <label class="flex items-center text-sm">
+                                                <input type="checkbox" name="symptoms" value="${symptom}" ${state.newPatient.symptoms.includes(symptom) ? 'checked' : ''} onchange="handleInputChange(event)" class="rounded text-blue-600 focus:ring-blue-500" />
+                                                <span class="ml-2 text-gray-700">${symptom}</span>
+                                            </label>
+                                        `).join('')}
+                                    </div>
+                                    ${state.newPatient.symptoms.includes('อื่นๆ') ? `
+                                        <input type="text" name="otherSymptom" value="${state.newPatient.otherSymptom}" oninput="handleInputChange(event)" placeholder="กรอกรายละเอียดอาการอื่นๆ" class="mt-2 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                    ` : ''}
+                                </div>
+                                <div class="mb-6">
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">การแก้ไขเบื้องต้น</label>
+                                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                        <label class="flex items-center text-sm">
+                                            <input type="checkbox" name="corrections" value="ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)" ${state.newPatient.corrections.includes("ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)") ? 'checked' : ''} onchange="handleInputChange(event)" class="rounded text-blue-600 focus:ring-blue-500" />
+                                            <span class="ml-2 text-gray-700">ให้ดื่มน้ำหวาน (คาร์โบไฮเดรต 15 กรัม)</span>
+                                        </label>
+                                        <label class="flex items-center text-sm">
+                                            <input type="checkbox" name="corrections" value="ให้ Glucose 50% IV" ${state.newPatient.corrections.includes("ให้ Glucose 50% IV") ? 'checked' : ''} onchange="handleInputChange(event)" class="rounded text-blue-600 focus:ring-blue-500" />
+                                            <span class="ml-2 text-gray-700">ให้ Glucose 50% IV</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                ${state.newPatient.dtx && Number(state.newPatient.dtx) < 80 ? `
+                                <div class="mb-6">
+                                    <label for="postDtx" class="block text-sm font-medium text-gray-700">ผล DTX หลังแก้ไข 15 นาที (mg/dL)</label>
+                                    <input type="number" id="postDtx" name="postDtx" value="${state.newPatient.postDtx}" oninput="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                    ${state.newPatient.postDtx && Number(state.newPatient.postDtx) < 80 ? `<p class="mt-1 text-sm text-red-500">ผล DTX ยังต่ำกว่า 80 mg/dL โปรดทำการแก้ไขอีกครั้ง</p>` : ''}
+                                </div>
+                                `: ''}
+                                <div class="mb-6">
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">ภาวะแทรกซ้อน</label>
+                                    <div class="flex gap-4">
+                                        <label class="flex items-center text-sm">
+                                            <input type="radio" name="complications" value="ไม่มี" ${state.newPatient.complications.hasComplication === 'ไม่มี' ? 'checked' : ''} onchange="handleInputChange(event)" class="text-blue-600 focus:ring-blue-500" />
+                                            <span class="ml-2 text-gray-700">ไม่มี</span>
+                                        </label>
+                                        <label class="flex items-center text-sm">
+                                            <input type="radio" name="complications" value="มี" ${state.newPatient.complications.hasComplication === 'มี' ? 'checked' : ''} onchange="handleInputChange(event)" class="text-blue-600 focus:ring-blue-500" />
+                                            <span class="ml-2 text-gray-700">มี</span>
+                                        </label>
+                                    </div>
+                                    ${state.newPatient.complications.hasComplication === 'มี' ? `
+                                        <input type="text" name="complicationDetails" value="${state.newPatient.complications.details}" oninput="handleInputChange(event)" placeholder="ระบุรายละเอียดภาวะแทรกซ้อน" class="mt-2 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                    ` : ''}
+                                </div>
+                                <div class="mb-6">
+                                    <label for="notes" class="block text-sm font-medium text-gray-700">หมายเหตุ</label>
+                                    <textarea id="notes" name="notes" oninput="handleInputChange(event)" rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500">${state.newPatient.notes}</textarea>
+                                </div>
+                                <div class="mb-6">
+                                    <label for="nurse" class="block text-sm font-medium text-gray-700">พยาบาลผู้บันทึก</label>
+                                    <select id="nurse" name="nurse" onchange="handleInputChange(event)" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" required>
+                                        <option value="">เลือกชื่อพยาบาล</option>
+                                        ${nurseOptions.map(nurse => `<option value="${nurse}" ${state.newPatient.nurse === nurse ? 'selected' : ''}>${nurse}</option>`).join('')}
+                                    </select>
+                                </div>
+                                <div class="flex justify-end gap-4">
+                                    <button type="button" onclick="handleCloseModal()" class="bg-gray-300 text-gray-800 font-semibold py-2 px-6 rounded-full hover:bg-gray-400 transition duration-300">
+                                        ยกเลิก
+                                    </button>
+                                    <button type="submit" class="bg-blue-500 text-white font-semibold py-2 px-6 rounded-full hover:bg-blue-600 transition duration-300">
+                                        บันทึกข้อมูล
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                ` : ''}
+            `;
+            
+            // Attach event listeners
+            document.getElementById('addPatientBtn').onclick = handleOpenModal;
+            document.getElementById('exportBtn').onclick = handleExport;
+            document.getElementById('prevMonthBtn').onclick = handlePreviousMonth;
+            document.getElementById('nextMonthBtn').onclick = handleNextMonth;
+
+            const patientForm = document.getElementById('patientForm');
+            if (patientForm) {
+                patientForm.onsubmit = handleSavePatient;
+            }
+        };
+
+        const initializeApp = () => {
+            const firebaseConfig = {
+                apiKey: "mock-key",
+                authDomain: "mock-project.firebaseapp.com",
+                projectId: "mock-project",
+            };
+            const appId = 'mock-app-id';
+
+            try {
+                const app = firebaseMock.initializeApp(firebaseConfig);
+                const auth = firebaseMock.getAuth(app);
+                const db = firebaseMock.getFirestore(app);
+
+                const __initial_auth_token = '';
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token !== '') {
+                    firebaseMock.signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    firebaseMock.signInAnonymously(auth);
+                }
+
+                firebaseMock.onAuthStateChanged(auth, user => {
+                    if (user) {
+                        const userId = user.uid;
+                        const patientsRef = firebaseMock.collection(db, `/artifacts/${appId}/public/data/patients`);
+                        firebaseMock.onSnapshot(patientsRef, (snapshot) => {
+                            const fetchedPatients = snapshot.docs.map(doc => ({
+                                id: doc.id,
+                                ...doc.data(),
+                            }));
+                            state.patients = fetchedPatients;
+                            state.severeHistory = new Set(fetchedPatients.filter(p => p.dtx < 54).map(p => p.hn));
+                            generateMonthlyReport(state.patients, state.currentDate);
+                            render();
+                        });
+                    }
+                });
+            } catch (error) {
+                console.error("Firebase initialization failed:", error);
+            }
+        };
+
+        window.onload = initializeApp;
+
+    </script>
+</body>
+</html>
